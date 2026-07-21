@@ -1,0 +1,200 @@
+# Lemonade API reference
+
+Facts below were verified live against a Lemonade v11.0.0 instance. Re-verify against your own
+instance's version if behavior seems off; Lemonade is under active development.
+
+## Base URL and port
+
+Default: `http://localhost:13305`. Configurable via the `LEMONADE_BASE_URL` env var
+(`hermes_lemonade/config.py`, `DEFAULT_BASE_URL`). No trailing slash is required — `config.base_url()`
+strips one if present.
+
+## `/api/v1` vs `/v1` prefix
+
+Both `{base}/api/v1/...` and `{base}/v1/...` work identically on the tested instance (Lemonade's
+OpenAI compatibility layer mounts the same routes under both prefixes). This plugin hardcodes
+`/api/v1` throughout (`config.api_url()`).
+
+## Auth
+
+No auth is required by default (Lemonade is typically a local/LAN server). If the operator has
+configured a server-side API key, send it as a bearer token:
+
+```
+Authorization: Bearer <LEMONADE_API_KEY>
+```
+
+This plugin only sends that header when the `LEMONADE_API_KEY` env var is set
+(`config.auth_headers()` returns `{}` otherwise) — omitting the key entirely is the normal case.
+
+## Cold-load latency
+
+Models auto-load on first inference call if not already resident in Lemonade. The first call to a
+given model can take 30-60s+ (image generation is the slowest). This plugin sets generous
+timeouts to accommodate: `IMAGE_TIMEOUT_SECONDS = 300`, `AUDIO_TIMEOUT_SECONDS = 120`
+(`hermes_lemonade/config.py`).
+
+## Endpoints used by this plugin
+
+### `POST /api/v1/images/generations` — text-to-image
+
+Request (JSON):
+
+```json
+{
+  "model": "Flux-2-Klein-4B",
+  "prompt": "a lemon wearing sunglasses",
+  "size": "1024x1024",
+  "n": 1,
+  "response_format": "b64_json",
+  "steps": 4,
+  "cfg_scale": 1.0,
+  "seed": 42
+}
+```
+
+`seed` is optional and omitted entirely when not provided. `size` is a `"WIDTHxHEIGHT"` string;
+this plugin maps Hermes' aspect-ratio vocabulary to sizes via `config.SIZES`:
+
+| Hermes aspect ratio | Lemonade `size` |
+|---|---|
+| `landscape` | `1216x832` |
+| `square` | `1024x1024` |
+| `portrait` | `832x1216` |
+
+Response:
+
+```json
+{"data": [{"b64_json": "<base64-encoded PNG>"}]}
+```
+
+curl:
+
+```bash
+curl -X POST "http://localhost:13305/api/v1/images/generations" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "Flux-2-Klein-4B",
+    "prompt": "a lemon wearing sunglasses",
+    "size": "1024x1024",
+    "n": 1,
+    "response_format": "b64_json",
+    "steps": 4,
+    "cfg_scale": 1.0
+  }'
+```
+
+### `POST /api/v1/images/edits` — image-to-image / edit
+
+Request (multipart/form-data):
+
+| Field | Value |
+|---|---|
+| `model` | `Flux-2-Klein-4B` |
+| `prompt` | edit instruction text |
+| `size` | `"WIDTHxHEIGHT"` |
+| `response_format` | `b64_json` |
+| `image` | the source image file |
+
+Only a single source image is accepted (no batch/list of images). Response shape is identical to
+`/images/generations`.
+
+curl:
+
+```bash
+curl -X POST "http://localhost:13305/api/v1/images/edits" \
+  -F "model=Flux-2-Klein-4B" \
+  -F "prompt=add sunglasses" \
+  -F "size=1024x1024" \
+  -F "response_format=b64_json" \
+  -F "image=@source.png"
+```
+
+### `POST /api/v1/audio/speech` — text-to-speech
+
+Request (JSON):
+
+```json
+{
+  "model": "kokoro-v1",
+  "input": "Hello from Lemonade",
+  "voice": "af_heart",
+  "response_format": "wav",
+  "speed": 1.0
+}
+```
+
+Response: **raw audio bytes** (not JSON) in the requested `response_format`.
+
+Formats this plugin has confirmed Lemonade actually accepts: `mp3`, `wav`, `opus`, `pcm`
+(`hermes_lemonade/tts.py`, `_LEMONADE_SUPPORTED_FORMATS`). Hermes' TTS ABC also allows `ogg` and
+`flac` as valid output formats generally, but Lemonade rejects those — this plugin remaps them to
+`wav` before calling Lemonade.
+
+curl:
+
+```bash
+curl -X POST "http://localhost:13305/api/v1/audio/speech" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "kokoro-v1",
+    "input": "Hello from Lemonade",
+    "voice": "af_heart",
+    "response_format": "wav",
+    "speed": 1.0
+  }' \
+  --output speech.wav
+```
+
+### `POST /api/v1/audio/transcriptions` — speech-to-text
+
+Request (multipart/form-data):
+
+| Field | Value |
+|---|---|
+| `file` | the audio file |
+| `model` | `Whisper-Large-v3-Turbo` |
+| `response_format` | `json` |
+| `language` | optional, e.g. `en` |
+
+Response:
+
+```json
+{"text": "transcribed text here"}
+```
+
+curl:
+
+```bash
+curl -X POST "http://localhost:13305/api/v1/audio/transcriptions" \
+  -F "model=Whisper-Large-v3-Turbo" \
+  -F "response_format=json" \
+  -F "file=@audio.wav"
+```
+
+## Model name strings (hardcoded this iteration)
+
+| Capability | Model string |
+|---|---|
+| Image | `Flux-2-Klein-4B` |
+| TTS | `kokoro-v1` |
+| STT | `Whisper-Large-v3-Turbo` |
+
+## kokoro-v1 voice list caveat
+
+Lemonade's own docs do not enumerate `kokoro-v1` voices. This plugin ships a small curated list
+(`hermes_lemonade/tts.py`, `_KNOWN_VOICES`) inferred from the underlying Kokoro-82M naming
+convention (`<lang><gender>_<name>`), **not** an exhaustive or Lemonade-confirmed enumeration:
+
+| id | display | language | gender |
+|---|---|---|---|
+| `af_heart` | Heart (US female) | en-US | female |
+| `af_sky` | Sky (US female) | en-US | female |
+| `am_adam` | Adam (US male) | en-US | male |
+| `am_michael` | Michael (US male) | en-US | male |
+| `bf_emma` | Emma (UK female) | en-GB | female |
+| `bm_george` | George (UK male) | en-GB | male |
+
+Default voice: `af_heart` (`config.TTS_DEFAULT_VOICE`). Callers may pass any valid Kokoro voice
+string even if it isn't in this list — Lemonade accepts it as long as the underlying model
+recognizes it; this plugin does not validate the `voice` value client-side.

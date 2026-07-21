@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hermes-lemonade"
+version = "0.1.0"
+description = "Hermes agent plugin providing image generation, TTS, and STT via a Lemonade server."
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "requests",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-mock",
+]
+
+[project.entry-points."hermes_agent.plugins"]
+lemonade = "hermes_lemonade"
+
+[tool.setuptools.packages.find]
+include = ["hermes_lemonade*"]
+
+[tool.pytest.ini_options]
+markers = [
+    "integration: requires a reachable Lemonade server (set LEMONADE_BASE_URL)",
+]

@@ -1,0 +1,5 @@
+name: lemonade
+version: 0.1.0
+description: "Image generation, TTS, and STT via a Lemonade server (OpenAI-compatible local inference)."
+author: Aaron Trout
+kind: standalone
