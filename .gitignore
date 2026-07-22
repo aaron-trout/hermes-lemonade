@@ -7,3 +7,4 @@ __pycache__/
 .hermes-src/
 build/
 dist/
+.DS_Store
