@@ -172,6 +172,22 @@ curl -X POST "http://localhost:13305/api/v1/audio/transcriptions" \
   -F "file=@audio.wav"
 ```
 
+#### Input format limitation (verified live) — requires ffmpeg
+
+Lemonade's Whisper backend only decodes a narrow set of audio containers. Verified
+against a live instance: **WAV and MP3 transcribe fine, but Opus/OGG and AAC/M4A are
+rejected** with `whisper-server returned status 400: Invalid request` (surfaced as
+HTTP 500). Chat platforms deliver voice messages as Opus/OGG (Telegram, WhatsApp,
+Signal) or AAC/M4A, so a raw voice note reaches this plugin in a format the server
+cannot read.
+
+To handle this, `hermes_lemonade/audio.py` (`normalize_for_whisper`) transcodes
+inbound audio to Whisper-standard **WAV (16 kHz mono PCM)** via `ffmpeg` before
+upload; WAV/MP3 are passed through untouched. **`ffmpeg` must be on PATH in the
+Hermes environment** for voice-note transcription to work. If it is missing, the
+plugin logs a warning and sends the original bytes (WAV/MP3 still work; other
+formats surface the server's rejection as a failed-transcription envelope).
+
 ## Model name strings (hardcoded this iteration)
 
 | Capability | Model string |

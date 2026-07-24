@@ -78,3 +78,24 @@ def test_transcribe_missing_file_returns_error_envelope(provider, tmp_path):
     assert result["transcript"] == ""
     assert result["provider"] == "lemonade"
     assert result["error"]
+
+
+def test_transcribe_normalizes_voice_note_before_upload(provider, tmp_path):
+    # A platform voice note (Opus/OGG) must be transcoded to WAV before the
+    # bytes reach the Lemonade client, which posts them to the server as-is.
+    audio_path = tmp_path / "voice.ogg"
+    audio_path.write_bytes(b"opus-bytes")
+
+    with patch(
+        "hermes_lemonade.stt.normalize_for_whisper",
+        return_value=(b"wav-bytes", "voice.wav"),
+    ) as mock_normalize, patch(
+        "hermes_lemonade.stt.LemonadeClient.transcribe", return_value="hi"
+    ) as mock_transcribe:
+        result = provider.transcribe(str(audio_path))
+
+    assert result["success"] is True
+    mock_normalize.assert_called_once_with(b"opus-bytes", "voice.ogg")
+    args, _ = mock_transcribe.call_args
+    assert args[0] == b"wav-bytes"
+    assert args[1] == "voice.wav"

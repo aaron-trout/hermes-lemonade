@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 from agent.transcription_provider import TranscriptionProvider
 
 from . import config
+from .audio import normalize_for_whisper
 from .client import LemonadeClient
 
 logger = logging.getLogger(__name__)
@@ -60,6 +61,9 @@ class LemonadeTranscriptionProvider(TranscriptionProvider):
             path = Path(file_path)
             file_bytes = path.read_bytes()
             filename = path.name
+            # Chat platforms deliver voice notes as Opus/OGG or AAC/M4A, which
+            # Lemonade's Whisper backend can't decode; normalize to WAV first.
+            file_bytes, filename = normalize_for_whisper(file_bytes, filename)
             transcript = LemonadeClient().transcribe(
                 file_bytes, filename, language=language
             )
