@@ -5,9 +5,10 @@ instance's version if behavior seems off; Lemonade is under active development.
 
 ## Base URL and port
 
-Default: `http://localhost:13305`. Configurable via the `LEMONADE_BASE_URL` env var
-(`hermes_lemonade/config.py`, `DEFAULT_BASE_URL`). No trailing slash is required — `config.base_url()`
-strips one if present.
+Default: `http://localhost:13305` (`hermes_lemonade/config.py`, `DEFAULT_BASE_URL`). Overridable
+per capability via `<section>.lemonade.base_url` in Hermes `config.yaml`, or globally via the
+`LEMONADE_BASE_URL` env var (env wins over config.yaml — see the README's Configuration
+section). No trailing slash is required — `config.resolve_base_url()` strips one if present.
 
 ## `/api/v1` vs `/v1` prefix
 
@@ -24,15 +25,18 @@ configured a server-side API key, send it as a bearer token:
 Authorization: Bearer <LEMONADE_API_KEY>
 ```
 
-This plugin only sends that header when the `LEMONADE_API_KEY` env var is set
-(`config.auth_headers()` returns `{}` otherwise) — omitting the key entirely is the normal case.
+This plugin sends that header whenever an API key resolves to a non-empty value — the
+`LEMONADE_API_KEY` env var, or (if that's unset) `<section>.lemonade.api_key` in `config.yaml`
+(`config.resolve_api_key()`, `config.auth_headers()` returns `{}` otherwise) — omitting both is
+the normal case.
 
 ## Cold-load latency
 
 Models auto-load on first inference call if not already resident in Lemonade. The first call to a
-given model can take 30-60s+ (image generation is the slowest). This plugin sets generous
-timeouts to accommodate: `IMAGE_TIMEOUT_SECONDS = 300`, `AUDIO_TIMEOUT_SECONDS = 120`
-(`hermes_lemonade/config.py`).
+given model can take 30-60s+ (image generation is the slowest). This plugin defaults to generous
+timeouts to accommodate: `DEFAULT_IMAGE_TIMEOUT_SECONDS = 300`, `DEFAULT_AUDIO_TIMEOUT_SECONDS =
+120` (`hermes_lemonade/config.py`) — overridable per capability via `timeout` in `config.yaml`
+(see the README's Configuration section).
 
 ## Endpoints used by this plugin
 
@@ -188,29 +192,26 @@ Hermes environment** for voice-note transcription to work. If it is missing, the
 plugin logs a warning and sends the original bytes (WAV/MP3 still work; other
 formats surface the server's rejection as a failed-transcription envelope).
 
-## Model name strings (hardcoded this iteration)
+## Model name strings (defaults, configurable via config.yaml)
 
-| Capability | Model string |
+| Capability | Default model string |
 |---|---|
 | Image | `Flux-2-Klein-4B` |
 | TTS | `kokoro-v1` |
 | STT | `Whisper-Large-v3-Turbo` |
 
-## kokoro-v1 voice list caveat
+Each is overridable via `<section>.lemonade.model` in Hermes `config.yaml` — see the README's
+Configuration section and `hermes_lemonade/settings.py`.
 
-Lemonade's own docs do not enumerate `kokoro-v1` voices. This plugin ships a small curated list
-(`hermes_lemonade/tts.py`, `_KNOWN_VOICES`) inferred from the underlying Kokoro-82M naming
-convention (`<lang><gender>_<name>`), **not** an exhaustive or Lemonade-confirmed enumeration:
+## kokoro-v1 voices
 
-| id | display | language | gender |
-|---|---|---|---|
-| `af_heart` | Heart (US female) | en-US | female |
-| `af_sky` | Sky (US female) | en-US | female |
-| `am_adam` | Adam (US male) | en-US | male |
-| `am_michael` | Michael (US male) | en-US | male |
-| `bf_emma` | Emma (UK female) | en-GB | female |
-| `bm_george` | George (UK male) | en-GB | male |
+Lemonade's own docs do not enumerate `kokoro-v1` voices, and this plugin does not ship or
+validate a voice list client-side: `voice` is a free-form string forwarded as-is to Lemonade's
+`/audio/speech` endpoint, and `list_voices()` (`hermes_lemonade/tts.py`) reports only whichever
+single voice is currently configured. Default: `af_heart` (`config.DEFAULT_TTS_VOICE`),
+overridable via `tts.lemonade.voice` in `config.yaml`.
 
-Default voice: `af_heart` (`config.TTS_DEFAULT_VOICE`). Callers may pass any valid Kokoro voice
-string even if it isn't in this list — Lemonade accepts it as long as the underlying model
-recognizes it; this plugin does not validate the `voice` value client-side.
+For reference, Kokoro-82M's naming convention is `<lang><gender>_<name>`, e.g. `af_heart` (US
+female "Heart"), `am_adam` (US male "Adam"), `bf_emma` (UK female "Emma"), `bm_george` (UK male
+"George") — any voice string the underlying model recognizes should work, whether or not it
+appears here.

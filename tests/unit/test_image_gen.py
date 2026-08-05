@@ -23,18 +23,6 @@ from hermes_lemonade.image_gen import LemonadeImageGenProvider
 FAKE_PNG_B64 = base64.b64encode(b"not-a-real-png-but-bytes-are-bytes").decode("ascii")
 
 
-@pytest.fixture(autouse=True)
-def hermes_home(tmp_path, monkeypatch):
-    """Point $HERMES_HOME at a tmp dir so save_b64_image() writes there.
-
-    agent.image_gen_provider._images_cache_dir() resolves
-    hermes_constants.get_hermes_home() / "cache" / "images", and
-    get_hermes_home() reads the HERMES_HOME env var directly.
-    """
-    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
-    return tmp_path
-
-
 @pytest.fixture
 def provider():
     return LemonadeImageGenProvider()
@@ -128,5 +116,36 @@ def test_aspect_ratio_maps_to_configured_size(provider, mocker):
 
     assert result["success"] is True
     expected_size = config.SIZES["portrait"]
-    mock_generate.assert_called_once_with("a lemon portrait", expected_size)
+    call = mock_generate.call_args
+    assert call.args == ("a lemon portrait", expected_size)
+    assert call.kwargs["model"] == config.DEFAULT_IMAGE_MODEL
+    assert call.kwargs["steps"] == config.DEFAULT_IMAGE_STEPS
+    assert call.kwargs["cfg_scale"] == config.DEFAULT_IMAGE_CFG_SCALE
     assert result["size"] == expected_size
+
+
+def test_config_block_reaches_client_call(provider, mocker, lemonade_config):
+    lemonade_config(
+        {
+            "image_gen": {
+                "lemonade": {
+                    "model": "configured-model",
+                    "steps": 11,
+                    "cfg_scale": 3.5,
+                }
+            }
+        }
+    )
+    mock_generate = mocker.patch(
+        "hermes_lemonade.image_gen.LemonadeClient.generate_image",
+        return_value=FAKE_PNG_B64,
+    )
+
+    result = provider.generate("a lemon")
+
+    assert result["success"] is True
+    assert result["model"] == "configured-model"
+    call = mock_generate.call_args
+    assert call.kwargs["model"] == "configured-model"
+    assert call.kwargs["steps"] == 11
+    assert call.kwargs["cfg_scale"] == 3.5

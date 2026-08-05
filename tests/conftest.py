@@ -1,4 +1,11 @@
-"""Shared pytest fixtures for hermes-lemonade tests."""
+"""Shared pytest bootstrap for hermes-lemonade tests.
+
+Only import-path setup lives here, so it applies to both suites. Fixtures
+that manipulate HERMES_HOME / LEMONADE_* env vars belong in
+``tests/unit/conftest.py`` -- applying them suite-wide would break the
+integration tests, which need the developer's real LEMONADE_BASE_URL and
+the ``.hermes-test/`` config.
+"""
 
 import os
 import sys
@@ -21,4 +28,3 @@ except ImportError:
     )
     if _HERMES_AGENT_FALLBACK.is_dir():
         sys.path.insert(0, str(_HERMES_AGENT_FALLBACK))
-

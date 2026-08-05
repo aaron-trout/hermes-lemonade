@@ -80,6 +80,39 @@ def test_transcribe_missing_file_returns_error_envelope(provider, tmp_path):
     assert result["error"]
 
 
+def test_config_block_model_reaches_wire(provider, tmp_path, lemonade_config):
+    lemonade_config({"stt": {"lemonade": {"model": "configured-model"}}})
+    audio_path = tmp_path / "audio.wav"
+    audio_path.write_bytes(b"fake-wav-bytes")
+
+    with patch(
+        "hermes_lemonade.stt.LemonadeClient.transcribe", return_value="hello"
+    ) as mock_transcribe:
+        result = provider.transcribe(str(audio_path))
+
+    assert result["success"] is True
+    _, kwargs = mock_transcribe.call_args
+    assert kwargs["model"] == "configured-model"
+
+
+def test_explicit_model_argument_beats_config_block(provider, tmp_path, lemonade_config):
+    # STT is the documented exception: an explicit per-call `model` argument
+    # beats the config block, because Hermes' STT dispatcher already merges
+    # stt.lemonade.model into the forwarded call args before we see them.
+    lemonade_config({"stt": {"lemonade": {"model": "configured-model"}}})
+    audio_path = tmp_path / "audio.wav"
+    audio_path.write_bytes(b"fake-wav-bytes")
+
+    with patch(
+        "hermes_lemonade.stt.LemonadeClient.transcribe", return_value="hello"
+    ) as mock_transcribe:
+        result = provider.transcribe(str(audio_path), model="forwarded-model")
+
+    assert result["success"] is True
+    _, kwargs = mock_transcribe.call_args
+    assert kwargs["model"] == "forwarded-model"
+
+
 def test_transcribe_normalizes_voice_note_before_upload(provider, tmp_path):
     # A platform voice note (Opus/OGG) must be transcoded to WAV before the
     # bytes reach the Lemonade client, which posts them to the server as-is.

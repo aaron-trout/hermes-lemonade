@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
+from hermes_lemonade import config
 from hermes_lemonade.client import LemonadeError
 from hermes_lemonade.tts import LemonadeTTSProvider
 
@@ -51,7 +52,8 @@ def test_happy_path_writes_bytes_and_uses_default_voice(provider, tmp_path):
 
     mock_speech.assert_called_once()
     _, kwargs = mock_speech.call_args
-    assert kwargs["voice"] == "af_heart"
+    assert kwargs["voice"] == config.DEFAULT_TTS_VOICE
+    assert kwargs["model"] == config.DEFAULT_TTS_MODEL
     assert kwargs["response_format"] == "wav"
 
 
@@ -94,3 +96,41 @@ def test_synthesize_propagates_lemonade_error(provider, tmp_path):
     ):
         with pytest.raises(LemonadeError):
             provider.synthesize("hello", out_path, format="wav")
+
+
+def test_config_block_reaches_wire(provider, tmp_path, lemonade_config):
+    lemonade_config(
+        {
+            "tts": {
+                "lemonade": {
+                    "voice": "configured-voice",
+                    "model": "configured-model",
+                    "speed": 2.0,
+                }
+            }
+        }
+    )
+    out_path = str(tmp_path / "out.wav")
+
+    with patch(
+        "hermes_lemonade.tts.LemonadeClient.speech", return_value=b"audio"
+    ) as mock_speech:
+        provider.synthesize("hello", out_path, format="wav")
+
+    _, kwargs = mock_speech.call_args
+    assert kwargs["voice"] == "configured-voice"
+    assert kwargs["model"] == "configured-model"
+    assert kwargs["speed"] == 2.0
+
+
+def test_config_block_beats_forwarded_voice_argument(provider, tmp_path, lemonade_config):
+    lemonade_config({"tts": {"lemonade": {"voice": "configured-voice"}}})
+    out_path = str(tmp_path / "out.wav")
+
+    with patch(
+        "hermes_lemonade.tts.LemonadeClient.speech", return_value=b"audio"
+    ) as mock_speech:
+        provider.synthesize("hello", out_path, voice="forwarded-voice", format="wav")
+
+    _, kwargs = mock_speech.call_args
+    assert kwargs["voice"] == "configured-voice"

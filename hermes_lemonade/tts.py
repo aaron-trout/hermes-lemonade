@@ -15,6 +15,7 @@ from agent.tts_provider import TTSProvider, resolve_output_format
 
 from . import config
 from .client import LemonadeClient
+from .settings import tts_settings
 
 logger = logging.getLogger(__name__)
 
@@ -25,21 +26,10 @@ logger = logging.getLogger(__name__)
 _LEMONADE_SUPPORTED_FORMATS = frozenset({"mp3", "wav", "opus", "pcm"})
 _FORMAT_FALLBACK = "wav"
 
-# NOTE: this voice list is a small curated subset, NOT an exhaustive or
-# confirmed enumeration from Lemonade's own docs/API. Kokoro-82M (the model
-# backing kokoro-v1) ships many more voices; the ids below follow the
-# underlying Kokoro naming convention (<lang><gender>_<name>) inferred from
-# community references, not something Lemonade enumerates for us. Callers
-# are free to pass any valid Kokoro voice string even if it isn't listed
-# here -- Lemonade will accept it as long as the model recognizes it.
-_KNOWN_VOICES: List[Dict[str, Any]] = [
-    {"id": "af_heart", "display": "Heart (US female)", "language": "en-US", "gender": "female"},
-    {"id": "af_sky", "display": "Sky (US female)", "language": "en-US", "gender": "female"},
-    {"id": "am_adam", "display": "Adam (US male)", "language": "en-US", "gender": "male"},
-    {"id": "am_michael", "display": "Michael (US male)", "language": "en-US", "gender": "male"},
-    {"id": "bf_emma", "display": "Emma (UK female)", "language": "en-GB", "gender": "female"},
-    {"id": "bm_george", "display": "George (UK male)", "language": "en-GB", "gender": "male"},
-]
+# Friendly labels for models we ship a default for. Any other configured
+# model id is displayed verbatim -- we can't know a prettier name for a
+# model the operator picked, and showing a stale label would be a lie.
+_MODEL_DISPLAY = {config.DEFAULT_TTS_MODEL: "Kokoro v1"}
 
 
 class LemonadeTTSProvider(TTSProvider):
@@ -62,19 +52,17 @@ class LemonadeTTSProvider(TTSProvider):
         return True
 
     def list_voices(self) -> List[Dict[str, Any]]:
-        return list(_KNOWN_VOICES)
+        return [{"id": tts_settings().voice}]
 
     def list_models(self) -> List[Dict[str, Any]]:
-        return [{"id": config.TTS_MODEL, "display": "Kokoro v1"}]
+        model = tts_settings().model
+        return [{"id": model, "display": _MODEL_DISPLAY.get(model, model)}]
 
     def default_model(self) -> Optional[str]:
-        return config.TTS_MODEL
+        return tts_settings().model
 
     def default_voice(self) -> Optional[str]:
-        # Matches config.TTS_DEFAULT_VOICE, which also happens to be
-        # list_voices()[0]["id"] -- stated explicitly here to avoid coupling
-        # the default to curated-list ordering.
-        return config.TTS_DEFAULT_VOICE
+        return tts_settings().voice
 
     def get_setup_schema(self) -> Dict[str, Any]:
         return {
@@ -96,13 +84,7 @@ class LemonadeTTSProvider(TTSProvider):
         **extra: Any,
     ) -> str:
         resolved_format = resolve_output_format(format)
-        resolved_voice = voice or config.TTS_DEFAULT_VOICE
-        resolved_speed = speed if speed is not None else 1.0
-        # `model` is accepted for ABC compliance, but Lemonade only exposes a
-        # single TTS model (config.TTS_MODEL); the passed-in value is ignored
-        # rather than validated so callers don't need to know Lemonade's
-        # single-model quirk.
-        del model
+        settings = tts_settings(model=model, voice=voice, speed=speed)
 
         target_path = output_path
         if resolved_format not in _LEMONADE_SUPPORTED_FORMATS:
@@ -116,11 +98,13 @@ class LemonadeTTSProvider(TTSProvider):
             if suffix != resolved_format:
                 target_path = str(Path(output_path).with_suffix(f".{resolved_format}"))
 
-        audio_bytes = LemonadeClient().speech(
+        client = LemonadeClient(settings.base_url, api_key=settings.api_key, timeout=settings.timeout)
+        audio_bytes = client.speech(
             text,
-            voice=resolved_voice,
+            model=settings.model,
+            voice=settings.voice,
             response_format=resolved_format,
-            speed=resolved_speed,
+            speed=settings.speed,
         )
 
         Path(target_path).write_bytes(audio_bytes)

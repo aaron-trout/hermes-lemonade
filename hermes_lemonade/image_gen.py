@@ -32,8 +32,14 @@ from agent.image_gen_provider import (
 
 from . import config
 from .client import LemonadeClient, LemonadeError
+from .settings import image_settings
 
 logger = logging.getLogger(__name__)
+
+# Friendly labels for models we ship a default for. Any other configured
+# model id is displayed verbatim -- we can't know a prettier name for a
+# model the operator picked, and showing a stale label would be a lie.
+_MODEL_DISPLAY = {config.DEFAULT_IMAGE_MODEL: "Flux 2 Klein 4B"}
 
 
 # ---------------------------------------------------------------------------
@@ -96,22 +102,24 @@ class LemonadeImageGenProvider(ImageGenProvider):
 
     def is_available(self) -> bool:
         # Lemonade requires no API key — it's a local server reachable at
-        # config.base_url() by default. We don't probe connectivity here;
-        # Hermes surfaces connection failures at call time via error_response.
+        # config.resolve_base_url() by default. We don't probe connectivity
+        # here; Hermes surfaces connection failures at call time via
+        # error_response.
         return True
 
     def list_models(self) -> List[Dict[str, Any]]:
+        settings = image_settings()
         return [
             {
-                "id": config.IMAGE_MODEL,
-                "display": "Flux 2 Klein 4B",
-                "speed": "~seconds (steps=4)",
+                "id": settings.model,
+                "display": _MODEL_DISPLAY.get(settings.model, settings.model),
+                "speed": f"~seconds (steps={settings.steps})",
                 "strengths": "Fast local generation & editing via Lemonade",
             }
         ]
 
     def default_model(self) -> Optional[str]:
-        return config.IMAGE_MODEL
+        return image_settings().model
 
     def get_setup_schema(self) -> Dict[str, Any]:
         return {
@@ -138,6 +146,7 @@ class LemonadeImageGenProvider(ImageGenProvider):
         prompt = (prompt or "").strip()
         aspect = resolve_aspect_ratio(aspect_ratio)
         size = config.SIZES.get(aspect, config.SIZES["square"])
+        settings = image_settings(model=kwargs.get("model"))
 
         if not prompt:
             return error_response(
@@ -167,7 +176,7 @@ class LemonadeImageGenProvider(ImageGenProvider):
         # wrapper (see client.py), cheap to construct, and avoids any
         # cross-call state/thread-safety concerns from a module-level
         # singleton.
-        client = LemonadeClient()
+        client = LemonadeClient(settings.base_url, api_key=settings.api_key, timeout=settings.timeout)
 
         try:
             if is_edit:
@@ -178,19 +187,21 @@ class LemonadeImageGenProvider(ImageGenProvider):
                         error=f"Could not load source image for editing: {exc}",
                         error_type="io_error",
                         provider="lemonade",
-                        model=config.IMAGE_MODEL,
+                        model=settings.model,
                         prompt=prompt,
                         aspect_ratio=aspect,
                     )
-                b64_data = client.edit_image(prompt, size, image_bytes, filename)
+                b64_data = client.edit_image(prompt, size, image_bytes, filename, model=settings.model)
             else:
-                b64_data = client.generate_image(prompt, size)
+                b64_data = client.generate_image(
+                    prompt, size, model=settings.model, steps=settings.steps, cfg_scale=settings.cfg_scale
+                )
         except LemonadeError as exc:
             return error_response(
                 error=str(exc),
                 error_type="api_error",
                 provider="lemonade",
-                model=config.IMAGE_MODEL,
+                model=settings.model,
                 prompt=prompt,
                 aspect_ratio=aspect,
             )
@@ -200,7 +211,7 @@ class LemonadeImageGenProvider(ImageGenProvider):
                 error=str(exc),
                 error_type="api_error",
                 provider="lemonade",
-                model=config.IMAGE_MODEL,
+                model=settings.model,
                 prompt=prompt,
                 aspect_ratio=aspect,
             )
@@ -212,14 +223,14 @@ class LemonadeImageGenProvider(ImageGenProvider):
                 error=f"Could not save image to cache: {exc}",
                 error_type="io_error",
                 provider="lemonade",
-                model=config.IMAGE_MODEL,
+                model=settings.model,
                 prompt=prompt,
                 aspect_ratio=aspect,
             )
 
         return success_response(
             image=str(saved_path),
-            model=config.IMAGE_MODEL,
+            model=settings.model,
             prompt=prompt,
             aspect_ratio=aspect,
             provider="lemonade",

@@ -10,15 +10,18 @@ server — a local, OpenAI-compatible inference server for image and audio model
 define new custom-named tools; it registers Lemonade as a *provider* behind Hermes' existing tool
 surface (see "Core architectural decision" below).
 
-Implementation is functionally complete for image generation + editing, TTS, and STT, all backed
-by hardcoded models. Config-driven model selection is explicitly deferred — see
-`docs/ARCHITECTURE.md`.
+Implementation is functionally complete for image generation + editing, TTS, and STT. Model,
+voice, and other per-call settings are configurable via Hermes' `config.yaml` (nested under
+`<section>.lemonade`), with hardcoded module defaults as the fallback — see the README's
+Configuration section and `hermes_lemonade/settings.py`'s module docstring for the precedence
+rules.
 
 ## Repo layout
 
 ```
 hermes_lemonade/
-  config.py       env vars, hardcoded model constants, URL/auth helpers
+  config.py       env vars, module defaults, URL/auth helpers
+  settings.py     resolves effective per-capability settings (env > config.yaml > forwarded arg > default)
   client.py       LemonadeClient — thin requests wrapper over Lemonade's HTTP API
   image_gen.py    LemonadeImageGenProvider (implements ImageGenProvider ABC)
   tts.py          LemonadeTTSProvider (implements TTSProvider ABC)
@@ -73,11 +76,14 @@ See `docs/DEVELOPMENT.md` for what each script does and how integration tests ar
 
 Mirror the existing provider pattern:
 
-1. Add the model constant (+ any new config) to `hermes_lemonade/config.py`
-2. Add the HTTP call as a new `LemonadeClient` method in `hermes_lemonade/client.py`
-3. Add a new provider class implementing the matching hermes-agent ABC
-4. Wire it into `register(ctx)` in `hermes_lemonade/__init__.py`
-5. Add a unit test under `tests/unit/`
+1. Add the default constant(s) (+ any new config helpers) to `hermes_lemonade/config.py`
+2. Add a `<capability>_settings()` resolver to `hermes_lemonade/settings.py` that reads
+   `<section>.lemonade.*` from `config.yaml`, following the same precedence rules (see that
+   module's docstring)
+3. Add the HTTP call as a new `LemonadeClient` method in `hermes_lemonade/client.py`
+4. Add a new provider class implementing the matching hermes-agent ABC
+5. Wire it into `register(ctx)` in `hermes_lemonade/__init__.py`
+6. Add a unit test under `tests/unit/`
 
 Check the target ABC's error-handling contract before writing the provider:
 `ImageGenProvider.generate()` and `TranscriptionProvider.transcribe()` must **never raise** —
